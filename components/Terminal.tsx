@@ -20,27 +20,33 @@ export const Terminal: React.FC<TerminalProps> = ({ messages, currentPath }) => 
     switch (msg.type) {
       case 'input':
         return (
-          <div key={msg.id} className="mb-1 font-mono group opacity-90 hover:opacity-100 transition-opacity">
-            <div className="flex flex-wrap gap-x-2 items-center">
-              <span className="text-emerald-500 font-bold text-xs">λ</span>
-              <span className="text-blue-500/70 text-[10px] font-bold uppercase">{currentPath.split('\\').pop()}</span>
-              <span className="text-white/80 text-sm">
-                {msg.mode && msg.mode !== CommandMode.AI ? (
-                  <span className="text-amber-500/80 mr-2 font-bold">[dev {msg.mode}]</span>
-                ) : null}
-                {msg.content}
-              </span>
+          <div key={msg.id} className="mb-1 font-mono flex items-center gap-2 opacity-80">
+            <span className="text-blue-500/50">❯</span>
+            <span className="text-white/70 text-sm">{msg.content}</span>
+          </div>
+        );
+      case 'progress': // Feature #4: Rich Progress Visualization
+        const percent = msg.metadata?.progress || 0;
+        return (
+          <div key={msg.id} className="mb-4 font-mono pl-6">
+            <div className="text-[10px] text-zinc-500 uppercase mb-1">{msg.content}</div>
+            <div className="w-64 h-2 bg-zinc-900 rounded overflow-hidden flex">
+              <div 
+                className="h-full bg-blue-500 transition-all duration-300 shadow-[0_0_8px_rgba(59,130,246,0.5)]" 
+                style={{ width: `${percent}%` }}
+              ></div>
             </div>
+            <div className="text-[10px] text-blue-500/70 mt-1">{percent}% COMPLETE</div>
           </div>
         );
       case 'output':
+        const isTop = msg.mode === CommandMode.TOP;
         return (
-          <div key={msg.id} className={`mb-6 whitespace-pre-wrap font-mono pl-6 border-l-[1px] text-[13px] leading-relaxed py-1 transition-all animate-in fade-in slide-in-from-left-2 duration-300 ${
-            msg.mode === CommandMode.AUDIT ? 'border-red-500/40 text-red-100/90 bg-red-500/5 p-4 rounded-r' :
-            msg.mode === CommandMode.SPEC ? 'border-emerald-500/40 text-emerald-50/90 bg-emerald-500/5 p-4 rounded-r' :
-            msg.mode === CommandMode.PORT ? 'border-blue-500/40 text-blue-50/90 bg-blue-500/5 p-4 rounded-r' :
-            'border-zinc-800/60 text-zinc-400'
+          <div key={msg.id} className={`mb-6 whitespace-pre-wrap font-mono pl-6 border-l-[1px] text-[13px] leading-relaxed py-1 ${
+            isTop ? 'bg-blue-500/5 p-4 rounded-r text-blue-100/90 border-blue-500/40' :
+            'border-zinc-800 text-zinc-400'
           }`}>
+            {isTop && <div className="text-[9px] font-black text-blue-500 uppercase mb-3 tracking-widest animate-pulse">Live Process Monitor</div>}
             {msg.content}
           </div>
         );
@@ -52,29 +58,16 @@ export const Terminal: React.FC<TerminalProps> = ({ messages, currentPath }) => 
         );
       case 'success':
         return (
-          <div key={msg.id} className="mb-2 font-mono text-emerald-500/80 text-xs flex items-center gap-2 italic">
+          <div key={msg.id} className="mb-2 font-mono text-emerald-500/80 text-xs flex items-center gap-2">
             <span className="text-emerald-500">✔</span>
             <span>{msg.content}</span>
           </div>
         );
-      case 'agent':
-        return (
-          <div key={msg.id} className="mb-4 bg-indigo-950/10 border-l-2 border-indigo-500/30 p-4 rounded-r font-mono">
-            <div className="text-indigo-400 text-[9px] font-black mb-1 uppercase tracking-[0.2em] flex items-center gap-2">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
-              </span>
-              Process Intercept
-            </div>
-            <div className="text-zinc-300/90 text-xs leading-relaxed italic">"{msg.content}"</div>
-          </div>
-        );
       case 'error':
         return (
-          <div key={msg.id} className="mb-4 font-mono text-red-200/90 bg-red-900/10 p-4 border-l-2 border-red-500/60 rounded-r">
-            <div className="text-red-500 font-black uppercase text-[10px] tracking-widest mb-2">Error Encountered</div>
-            <div className="text-sm font-medium">{msg.content}</div>
+          <div key={msg.id} className="mb-4 font-mono text-red-400 bg-red-900/5 p-4 border-l-2 border-red-500/60 rounded-r">
+            <div className="text-red-500 font-black uppercase text-[10px] tracking-widest mb-1">Error</div>
+            <div className="text-sm">{msg.content}</div>
           </div>
         );
       case 'tool':
@@ -92,12 +85,12 @@ export const Terminal: React.FC<TerminalProps> = ({ messages, currentPath }) => 
   return (
     <div 
       ref={scrollRef}
-      className="flex-1 overflow-y-auto px-8 py-10 space-y-4 scroll-smooth bg-gradient-to-b from-[#0c0c0c] to-[#080808]"
+      className="flex-1 overflow-y-auto px-8 py-10 space-y-4 bg-gradient-to-b from-[#0c0c0c] to-[#080808]"
     >
       {messages.length === 0 && (
         <div className="h-full flex flex-col items-center justify-center text-zinc-800 font-mono text-center">
           <div className="text-6xl mb-4 opacity-5 font-black tracking-tighter">FORGE</div>
-          <p className="text-[10px] opacity-20 uppercase tracking-[0.5em]">System Core Loading...</p>
+          <p className="text-[10px] opacity-20 uppercase tracking-[0.5em]">Ultimate Kernel Loaded</p>
         </div>
       )}
       {messages.map(renderMessage)}

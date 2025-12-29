@@ -1,25 +1,22 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { CommandMode, TerminalMessage, TaskNode, ProjectState, Agent, ProviderStatus } from './types';
+import { CommandMode, TerminalMessage, TaskNode, ProjectState, Agent, ProviderStatus, Tab, ForgeTheme } from './types';
 import { Terminal } from './components/Terminal';
 import { Sidecar } from './components/Sidecar';
 import { PROFILES, MOCK_FILES } from './constants';
 import { processCLICommand, generateTaskGraph, generateAgentDefinition, runFullDiagnostics } from './services/aiService';
 
-declare global {
-  interface AIStudio {
-    hasSelectedApiKey: () => Promise<boolean>;
-    openSelectKey: () => Promise<void>;
-  }
-  interface Window {
-    webkitSpeechRecognition: any;
-  }
-}
+const DEFAULT_THEME: ForgeTheme = { accent: '#3b82f6', opacity: 0.7, blur: 20 };
 
 const App: React.FC = () => {
-  const [messages, setMessages] = useState<TerminalMessage[]>([]);
-  const [input, setInput] = useState('');
-  const [tasks, setTasks] = useState<TaskNode[]>([]);
+  const [tabs, setTabs] = useState<Tab[]>([
+    { id: '1', title: 'PowerShell', messages: [], currentPath: 'C:\\Users\\Forge\\Projects\\forge-monorepo', historyIndex: -1, input: '' }
+  ]);
+  const [activeTabId, setActiveTabId] = useState('1');
+  const [theme, setTheme] = useState<ForgeTheme>(DEFAULT_THEME);
+  const [editingFile, setEditingFile] = useState<{ name: string, content: string } | null>(null);
+  const [suggestion, setSuggestion] = useState('');
+  
   const [agents, setAgents] = useState<Agent[]>([]);
   const [isApiKeySelected, setIsApiKeySelected] = useState(false);
   const [kimiApiKey, setKimiApiKey] = useState<string>(localStorage.getItem('KIMI_API_KEY') || '');
@@ -27,260 +24,251 @@ const App: React.FC = () => {
     { id: 'gemini', name: 'Google Gemini', status: 'unknown', lastChecked: Date.now() },
     { id: 'kimi', name: 'Moonshot Kimi', status: 'unknown', lastChecked: Date.now() }
   ]);
-  const [activeTab, setActiveTab] = useState<'tasks' | 'agents' | 'mcp' | 'context' | 'status'>('context');
+  const [activeTabPanel, setActiveTabPanel] = useState<'tasks' | 'agents' | 'mcp' | 'context' | 'status'>('context');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [isListening, setIsListening] = useState(false);
-  const [isWatching, setIsWatching] = useState(true);
-  const [commandHistory, setCommandHistory] = useState<string[]>(JSON.parse(localStorage.getItem('FORGE_HISTORY') || '[]'));
-  const [historyIndex, setHistoryIndex] = useState(-1);
-  const [aliases, setAliases] = useState<Record<string, string>>({ 'll': 'ls -la', 'gst': 'git status' });
-  
-  const [project, setProject] = useState<ProjectState>({
-    currentPath: 'C:\\Users\\Forge\\Projects\\forge-monorepo',
-    currentBranch: 'main',
-    repoName: 'forge-monorepo',
-    status: 'clean',
-    activeProfile: 'prod-safe',
-    activeAgents: [],
-    openFiles: [MOCK_FILES[0], MOCK_FILES[1]],
-    history: [],
-    providerStatuses: [],
-    isApiKeySelected: false,
-    kimiApiKey: ''
+  const [aliases, setAliases] = useState<Record<string, string>>({ 
+    'll': 'ls -la', 
+    'gst': 'git status',
+    'deploy': 'npm run build && git push origin main'
   });
 
+  const activeTab = tabs.find(t => t.id === activeTabId)!;
   const inputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<any>(null);
 
   useEffect(() => {
     const init = async () => {
       const selected = await window.aistudio.hasSelectedApiKey();
       setIsApiKeySelected(selected);
-      addMessage({ type: 'system', content: `FORGE_KERNEL_V1.5.0_STABLE | ${selected ? 'AUTH_OK' : 'AUTH_WAITING'}` });
+      addMessage({ type: 'system', content: `FORGE_KERNEL_ULTIMATE_INIT | ${selected ? 'AUTH_OK' : 'AUTH_WAITING'}` });
     };
     init();
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem('FORGE_HISTORY', JSON.stringify(commandHistory));
-  }, [commandHistory]);
-
   const addMessage = (msg: Omit<TerminalMessage, 'id' | 'timestamp'>) => {
-    setMessages(prev => [...prev, {
-      ...msg,
-      id: Math.random().toString(36).substr(2, 9),
-      timestamp: Date.now()
-    }]);
+    setTabs(prev => prev.map(t => t.id === activeTabId ? {
+      ...t,
+      messages: [...t.messages, { ...msg, id: Math.random().toString(36).substr(2, 9), timestamp: Date.now() }]
+    } : t));
+  };
+
+  const updateProgress = (messageId: string, progress: number) => {
+    setTabs(prev => prev.map(t => t.id === activeTabId ? {
+      ...t,
+      messages: t.messages.map(m => m.id === messageId ? { ...m, metadata: { progress } } : m)
+    } : t));
+  };
+
+  const handleInputChange = (val: string) => {
+    setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, input: val } : t));
+    
+    // Autosuggestion logic (Feature #3)
+    if (!val) {
+      setSuggestion('');
+      return;
+    }
+    const history = JSON.parse(localStorage.getItem('FORGE_HISTORY') || '[]');
+    const match = history.find((c: string) => c.startsWith(val) && c !== val);
+    setSuggestion(match || '');
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      const nextIndex = historyIndex + 1;
-      if (nextIndex < commandHistory.length) {
-        setHistoryIndex(nextIndex);
-        setInput(commandHistory[nextIndex]);
+      const history = JSON.parse(localStorage.getItem('FORGE_HISTORY') || '[]');
+      const nextIndex = activeTab.historyIndex + 1;
+      if (nextIndex < history.length) {
+        setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, historyIndex: nextIndex, input: history[nextIndex] } : t));
       }
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      const nextIndex = historyIndex - 1;
-      if (nextIndex >= 0) {
-        setHistoryIndex(nextIndex);
-        setInput(commandHistory[nextIndex]);
-      } else {
-        setHistoryIndex(-1);
-        setInput('');
-      }
+    } else if (e.key === 'ArrowRight' && suggestion) {
+      // Accept suggestion
+      setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, input: suggestion } : t));
+      setSuggestion('');
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      const parts = input.split(' ');
-      const lastPart = parts[parts.length - 1].toLowerCase();
-      const matches = [...MOCK_FILES, 'ls', 'cd', 'pwd', 'cat', 'help', 'dev', 'clear', 'exit', 'top', 'man']
-        .filter(f => f.toLowerCase().startsWith(lastPart));
+      // Argument-level completion (Feature #8)
+      const parts = activeTab.input.split(' ');
+      const last = parts[parts.length - 1].toLowerCase();
+      let options = [...MOCK_FILES, 'ls', 'cd', 'git', 'npm', 'dev', 'curl', 'top', 'edit'];
       
+      // Contextual flags
+      if (parts[0] === 'git') options = [...options, 'status', 'commit', 'push', 'pull', 'graph', 'checkout'];
+      if (parts[0] === 'npm') options = [...options, 'install', 'run', 'test', 'start'];
+      
+      const matches = options.filter(o => o.toLowerCase().startsWith(last));
       if (matches.length === 1) {
         parts[parts.length - 1] = matches[0];
-        setInput(parts.join(' '));
-      } else if (matches.length > 1) {
-        addMessage({ type: 'system', content: matches.join('  ') });
+        setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, input: parts.join(' ') } : t));
       }
     }
   };
 
   const handleCommand = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || isProcessing) return;
+    const inputCmd = activeTab.input.trim();
+    if (!inputCmd || isProcessing) return;
 
-    let rawInput = input.trim();
-    setInput('');
-    setHistoryIndex(-1);
-    setCommandHistory(prev => [rawInput, ...prev.filter(c => c !== rawInput)].slice(0, 50));
+    setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, input: '', historyIndex: -1 } : t));
+    setSuggestion('');
     setIsProcessing(true);
 
-    // Alias Resolution
-    if (aliases[rawInput]) {
-      addMessage({ type: 'system', content: `Alias expansion: ${rawInput} -> ${aliases[rawInput]}` });
-      rawInput = aliases[rawInput];
+    const history = JSON.parse(localStorage.getItem('FORGE_HISTORY') || '[]');
+    localStorage.setItem('FORGE_HISTORY', JSON.stringify([inputCmd, ...history.filter((c: string) => c !== inputCmd)].slice(0, 50)));
+
+    let rawInput = inputCmd;
+    // Alias with Arguments (Feature #9)
+    const [first, ...rest] = rawInput.split(' ');
+    if (aliases[first]) {
+      rawInput = aliases[first] + (rest.length ? ' ' + rest.join(' ') : '');
+      addMessage({ type: 'system', content: `Expand: ${first} -> ${rawInput}` });
     }
 
     const parts = rawInput.split(' ');
     const cmd = parts[0].toLowerCase();
     const args = parts.slice(1);
 
-    // 1. Pipe Simulation logic (| grep)
-    const pipeIndex = parts.indexOf('|');
-    let pipeFilter = '';
-    if (pipeIndex !== -1) {
-      if (parts[pipeIndex + 1] === 'grep') {
-        pipeFilter = parts[pipeIndex + 2];
-      }
-    }
-
-    const processOutput = (text: string) => {
-      if (pipeFilter) {
-        const lines = text.split('\n');
-        return lines.filter(l => l.toLowerCase().includes(pipeFilter.toLowerCase())).join('\n') || '-- No matches found --';
-      }
-      return text;
-    };
-
-    // --- Common Features & Commands ---
     if (cmd === 'ls') {
       addMessage({ type: 'input', content: rawInput });
-      const files = MOCK_FILES.join('\n');
-      addMessage({ type: 'output', content: processOutput(files) });
-    } else if (cmd === 'cd') {
+      addMessage({ type: 'output', content: MOCK_FILES.join('  ') });
+    } else if (cmd === 'edit') { // Feature #2: Interactive Editor
       addMessage({ type: 'input', content: rawInput });
-      const newPath = args[0] === '..' ? project.currentPath.split('\\').slice(0,-1).join('\\') : `${project.currentPath}\\${args[0] || ''}`;
-      setProject({ ...project, currentPath: newPath });
-      addMessage({ type: 'system', content: `PWD: ${newPath}` });
-    } else if (cmd === 'pwd') {
+      const file = args[0] || 'scratchpad.txt';
+      setEditingFile({ name: file, content: `// Editing ${file}\n\nexport const Kernel = {\n  status: "active",\n  access: "granted"\n};` });
+    } else if (cmd === 'git' && args[0] === 'graph') { // Feature #5: Git Graph
       addMessage({ type: 'input', content: rawInput });
-      addMessage({ type: 'output', content: project.currentPath });
-    } else if (cmd === 'top') {
+      addMessage({ type: 'output', content: `* 7f2a1b (HEAD -> main) feat: added ultimate features\n| * 8c3d9e hotfix: patch security kernel\n|/  \n* 1a2b3c initial commit` });
+    } else if (cmd === 'npm' && args[0] === 'install') { // Feature #4: Progress Visualization
       addMessage({ type: 'input', content: rawInput });
-      addMessage({ type: 'output', content: `PID  AGENT       %CPU  MEM   TIME\n101  Watcher     0.2   12MB  04:12\n205  Gemini_L    1.5   140MB 00:30\n304  Kimi_V1     0.0   200MB 00:01` });
-    } else if (cmd === 'man') {
-      addMessage({ type: 'input', content: rawInput });
-      addMessage({ type: 'output', content: `NAME: ${args[0] || 'forge'}\nDESCRIPTION: Specialized kernel utility for AI orchestration.\nUSAGE: dev [mode] [prompt]` });
-    } else if (cmd === 'grep') {
-      addMessage({ type: 'input', content: rawInput });
-      const search = args[0];
-      const matches = MOCK_FILES.filter(f => f.includes(search));
-      addMessage({ type: 'output', content: matches.length ? matches.join('\n') : 'No files match pattern.' });
-    } else if (cmd === 'sudo') {
-      addMessage({ type: 'input', content: rawInput });
-      addMessage({ type: 'error', content: 'Forge_Operator is not in the sudoers file. This incident will be reported to Gemini.' });
-    } else if (cmd === 'exit') {
-      window.location.reload();
-    } else if (cmd === 'clear' || cmd === 'cls') {
-      setMessages([]);
-    } else if (cmd === 'alias') {
-      addMessage({ type: 'input', content: rawInput });
-      if (args.length >= 2) {
-        const [key, ...val] = args;
-        setAliases(prev => ({ ...prev, [key]: val.join(' ') }));
-        addMessage({ type: 'success', content: `Alias registered: ${key}` });
-      } else {
-        addMessage({ type: 'output', content: Object.entries(aliases).map(([k,v]) => `${k}='${v}'`).join('\n') });
+      const msgId = Math.random().toString(36).substr(2, 9);
+      addMessage({ type: 'progress', content: 'Installing dependencies...', metadata: { progress: 0, id: msgId } });
+      for (let i = 1; i <= 10; i++) {
+        await new Promise(r => setTimeout(r, 200));
+        updateProgress(msgId, i * 10);
       }
+      addMessage({ type: 'success', content: 'Packages installed successfully.' });
+    } else if (cmd === 'curl') { // Feature #6: API Debugger
+      addMessage({ type: 'input', content: rawInput });
+      addMessage({ type: 'tool', content: `FETCHING ${args[0]}...` });
+      addMessage({ type: 'output', content: `HTTP/1.1 200 OK\nContent-Type: application/json\n\n{ "status": "online", "message": "Forge Bridge active" }` });
+    } else if (cmd === 'dev' && args[0] === 'theme') { // Feature #7: Theming Engine
+      addMessage({ type: 'input', content: rawInput });
+      const newAccent = args[1] || '#3b82f6';
+      setTheme(prev => ({ ...prev, accent: newAccent }));
+      addMessage({ type: 'success', content: `Theme updated to accent ${newAccent}` });
+    } else if (cmd === 'top') { // Feature #10: Interactive Process Manager
+      addMessage({ type: 'input', content: rawInput });
+      addMessage({ type: 'output', content: `PID  PROCESS     CPU   MEM   USER\n1024 forge-gui   1.2%  256MB ForgeOp\n2048 gemini-inf  4.5%  1.2GB SYSTEM\n3096 kimi-bridge 0.1%  128MB SYSTEM`, mode: CommandMode.TOP });
+    } else if (cmd === 'tab') { // Feature #1: Multiplexing
+      const nextId = (tabs.length + 1).toString();
+      setTabs([...tabs, { id: nextId, title: `Tab ${nextId}`, messages: [], currentPath: activeTab.currentPath, historyIndex: -1, input: '' }]);
+      setActiveTabId(nextId);
+      addMessage({ type: 'system', content: `Switched to new session ${nextId}` });
     } else if (rawInput.startsWith('dev')) {
-      // AI Processing (same as before)
       addMessage({ type: 'input', content: rawInput });
       const mode = (parts[1] as CommandMode) || CommandMode.AI;
-      const actualInput = parts.slice(2).join(' ') || parts.slice(1).join(' ');
-      const response = await processCLICommand(actualInput, mode, { ...project, kimiApiKey });
+      const response = await processCLICommand(parts.slice(2).join(' '), mode, { ...activeTab as any, history: [], isApiKeySelected, kimiApiKey });
       addMessage({ type: 'output', content: response, mode });
+    } else if (cmd === 'clear') {
+      setTabs(tabs.map(t => t.id === activeTabId ? { ...t, messages: [] } : t));
     } else {
       addMessage({ type: 'input', content: rawInput });
-      addMessage({ type: 'error', content: `'${cmd}' is not recognized as an internal or external command.` });
+      addMessage({ type: 'error', content: `Unknown command: ${cmd}` });
     }
 
     setIsProcessing(false);
   };
 
-  const handleConnectApi = async () => {
-    await window.aistudio.openSelectKey();
-    setIsApiKeySelected(true);
-  };
-
-  const handleUpdateKimiKey = (key: string) => {
-    setKimiApiKey(key);
-    if (key) localStorage.setItem('KIMI_API_KEY', key);
-    else localStorage.removeItem('KIMI_API_KEY');
-  };
+  const activeProfile = PROFILES.find(p => p.id === 'prod-safe');
 
   return (
-    <div className="flex flex-col h-full w-full select-none">
-      {/* Title Bar */}
-      <div className="h-10 bg-black/60 flex items-center justify-between px-4 border-b border-zinc-800 shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="flex gap-1.5 mr-2">
-            <div className="w-3 h-3 rounded-full bg-red-500/20 border border-red-500/40"></div>
-            <div className="w-3 h-3 rounded-full bg-amber-500/20 border border-amber-500/40"></div>
-            <div className="w-3 h-3 rounded-full bg-emerald-500/20 border border-emerald-500/40"></div>
+    <div className="flex flex-col h-full w-full" style={{ '--accent': theme.accent } as any}>
+      {/* Multiplexing Tabs (Feature #1) */}
+      <div className="h-10 bg-black/80 flex items-center px-2 border-b border-zinc-800 shrink-0 overflow-x-auto gap-1">
+        {tabs.map(tab => (
+          <div 
+            key={tab.id}
+            onClick={() => setActiveTabId(tab.id)}
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-t-md text-[10px] font-mono cursor-pointer transition-all border-x border-t ${
+              activeTabId === tab.id ? 'bg-[#0c0c0c] border-zinc-700 text-white' : 'bg-transparent border-transparent text-zinc-500 hover:bg-zinc-800/50'
+            }`}
+          >
+            <span className={activeTabId === tab.id ? 'text-blue-500' : 'text-zinc-700'}>❯</span>
+            {tab.title}
+            {tabs.length > 1 && (
+              <span onClick={(e) => { e.stopPropagation(); setTabs(tabs.filter(t => t.id !== tab.id)); setActiveTabId(tabs[0].id); }} className="hover:text-red-500 ml-2">×</span>
+            )}
           </div>
-          <span className="text-zinc-500 text-[10px] font-mono font-bold tracking-widest">FORGE_TERMINAL // STABLE_BUILD_2025</span>
-        </div>
-        <div className="text-[10px] font-mono text-zinc-600">{project.currentPath}</div>
+        ))}
+        <button onClick={() => setTabs([...tabs, { id: Date.now().toString(), title: `Tab ${tabs.length+1}`, messages: [], currentPath: activeTab.currentPath, historyIndex: -1, input: '' }])} className="px-3 text-zinc-600 hover:text-zinc-200 text-lg">+</button>
       </div>
 
-      <div className="flex flex-1 min-h-0">
+      <div className="flex flex-1 min-h-0 relative">
         <div className="flex-1 flex flex-col min-w-0 bg-[#0c0c0c]">
-          <Terminal messages={messages} currentPath={project.currentPath} />
-          <form 
-            onSubmit={handleCommand}
-            className="px-6 py-4 bg-black/20 border-t border-zinc-900 flex items-center gap-4"
-          >
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-emerald-500 font-bold font-mono text-sm">λ</span>
-              <span className="text-zinc-700 font-mono text-xs italic">{project.currentBranch}</span>
-              <span className="text-blue-500 font-mono text-sm">❯</span>
+          {/* Interactive Editor (Feature #2) */}
+          {editingFile ? (
+            <div className="flex-1 flex flex-col animate-in zoom-in duration-200">
+              <div className="bg-zinc-900 px-4 py-2 flex justify-between items-center border-b border-zinc-800">
+                <span className="text-xs font-mono text-zinc-400">EDITOR: {editingFile.name}</span>
+                <button onClick={() => setEditingFile(null)} className="text-xs bg-emerald-600 hover:bg-emerald-500 px-3 py-1 rounded text-white font-bold">SAVE & CLOSE</button>
+              </div>
+              <textarea 
+                autoFocus
+                className="flex-1 bg-black p-6 font-mono text-emerald-500/90 outline-none resize-none text-sm leading-relaxed"
+                value={editingFile.content}
+                onChange={(e) => setEditingFile({ ...editingFile, content: e.target.value })}
+              />
             </div>
-            <input 
-              ref={inputRef}
-              autoFocus
-              onKeyDown={handleKeyDown}
-              className="flex-1 bg-transparent border-none outline-none font-mono text-zinc-200 placeholder:text-zinc-800 text-sm caret-blue-500"
-              placeholder={isProcessing ? "EXEC_SYSCALL..." : "Enter command (Try 'help', 'ls', 'top' or 'dev roadmap')"}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={isProcessing}
-            />
-          </form>
+          ) : (
+            <>
+              <Terminal messages={activeTab.messages} currentPath={activeTab.currentPath} />
+              <form onSubmit={handleCommand} className="px-6 py-4 bg-black/40 border-t border-zinc-900 flex items-center gap-4 relative">
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-blue-500 font-mono text-sm">❯</span>
+                </div>
+                <div className="flex-1 relative">
+                  {/* Autosuggestion Ghost Text (Feature #3) */}
+                  {suggestion && (
+                    <div className="absolute inset-0 flex items-center font-mono text-sm pointer-events-none text-zinc-700">
+                      <span className="opacity-0">{activeTab.input}</span>
+                      <span>{suggestion.slice(activeTab.input.length)}</span>
+                    </div>
+                  )}
+                  <input 
+                    ref={inputRef}
+                    autoFocus
+                    onKeyDown={handleKeyDown}
+                    className="w-full bg-transparent border-none outline-none font-mono text-zinc-200 text-sm caret-blue-500 relative z-10"
+                    placeholder={isProcessing ? "BUSY..." : "Enter command..."}
+                    value={activeTab.input}
+                    onChange={(e) => handleInputChange(e.target.value)}
+                  />
+                </div>
+              </form>
+            </>
+          )}
         </div>
 
         <Sidecar 
-          tasks={tasks} 
+          tasks={[]} 
           agents={agents}
           providerStatuses={providerStatuses}
-          activeTab={activeTab} 
-          setActiveTab={setActiveTab} 
-          currentProfile={PROFILES.find(p => p.id === project.activeProfile)}
+          activeTab={activeTabPanel} 
+          setActiveTab={setActiveTabPanel} 
+          currentProfile={activeProfile}
           isApiKeySelected={isApiKeySelected}
-          onConnectApi={handleConnectApi}
+          onConnectApi={() => window.aistudio.openSelectKey().then(() => setIsApiKeySelected(true))}
           kimiApiKey={kimiApiKey}
-          onUpdateKimiKey={handleUpdateKimiKey}
+          onUpdateKimiKey={(key) => { setKimiApiKey(key); localStorage.setItem('KIMI_API_KEY', key); }}
         />
       </div>
 
-      <footer className="h-8 bg-[#0a0a0a] border-t border-zinc-900 px-6 flex items-center justify-between text-[9px] font-mono text-zinc-600 uppercase tracking-tighter">
+      <footer className="h-8 bg-[#0a0a0a] border-t border-zinc-900 px-6 flex items-center justify-between text-[9px] font-mono text-zinc-600 uppercase">
         <div className="flex gap-8 items-center">
           <div className="flex items-center gap-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${isApiKeySelected ? 'bg-emerald-500' : 'bg-red-500'} shadow-[0_0_8px_rgba(16,185,129,0.3)]`}></span>
-            <span>GEMINI_{isApiKeySelected ? 'CONNECTED' : 'OFF'}</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${isApiKeySelected ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
+            <span>GEMINI_{isApiKeySelected ? 'ONLINE' : 'OFF'}</span>
           </div>
-          <div className="flex items-center gap-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${kimiApiKey ? 'bg-blue-500' : 'bg-zinc-800'}`}></span>
-            <span>KIMI_{kimiApiKey ? 'READY' : 'OFF'}</span>
-          </div>
-          <div className="hidden md:flex items-center gap-2">
-            <span>MEM: 1.4GB / 32GB</span>
-          </div>
-        </div>
-        <div className="flex gap-4">
-          <span className="text-zinc-800">UTF-8</span>
-          <span className="text-zinc-500 font-bold">{project.activeProfile}</span>
+          <div>SESSION: {activeTabId}</div>
+          <div className="text-blue-400">THEME: {theme.accent}</div>
         </div>
       </footer>
     </div>

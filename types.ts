@@ -19,16 +19,34 @@ export enum CommandMode {
   SPEC = 'spec',
   PORT = 'port',
   GHOST = 'ghost',
-  QUERY = 'query'
+  QUERY = 'query',
+  EDIT = 'edit',
+  THEME = 'theme',
+  TOP = 'top'
 }
 
 export interface TerminalMessage {
   id: string;
-  type: 'input' | 'output' | 'system' | 'error' | 'tool' | 'agent' | 'success';
+  type: 'input' | 'output' | 'system' | 'error' | 'tool' | 'agent' | 'success' | 'progress';
   content: string;
   mode?: CommandMode;
   timestamp: number;
-  metadata?: any;
+  metadata?: any; // Used for progress percentages or editor content
+}
+
+export interface Tab {
+  id: string;
+  title: string;
+  messages: TerminalMessage[];
+  currentPath: string;
+  historyIndex: number;
+  input: string;
+}
+
+export interface ForgeTheme {
+  accent: string;
+  opacity: number;
+  blur: number;
 }
 
 export interface TaskNode {
@@ -67,10 +85,4 @@ export interface ProjectState {
   providerStatuses: ProviderStatus[];
   isApiKeySelected: boolean;
   kimiApiKey?: string;
-}
-
-export interface ToolManifest {
-  name: string;
-  description: string;
-  category: string;
 }
