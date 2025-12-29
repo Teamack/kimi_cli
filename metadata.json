@@ -1,0 +1,7 @@
+{
+  "name": "Forge CLI: The Ultimate AI Terminal",
+  "description": "An AI-first terminal simulator featuring multi-agent orchestration, MCP integration, context-aware code generation, and task graph visualization.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
